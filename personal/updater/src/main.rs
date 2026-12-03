@@ -7,24 +7,28 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod changes;
 mod install;
 mod net;
 mod notes;
+mod notes_ui;
 mod text;
+
+use notes_ui::NotesUi;
 
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Stroke, Vec2};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use text::{ar, styled, wrapped};
 
-const BG: Color32 = Color32::from_rgb(0x16, 0x16, 0x19);
-const CARD: Color32 = Color32::from_rgb(0x1f, 0x1f, 0x24);
-const LINE: Color32 = Color32::from_rgb(0x2c, 0x2c, 0x33);
-const FG: Color32 = Color32::from_rgb(0xe8, 0xe8, 0xec);
-const DIM: Color32 = Color32::from_rgb(0x8d, 0x8d, 0x98);
-const ACCENT: Color32 = Color32::from_rgb(0x5b, 0x8d, 0xef);
-const GOOD: Color32 = Color32::from_rgb(0x4a, 0xd6, 0x80);
-const WARN: Color32 = Color32::from_rgb(0xf5, 0xb0, 0x41);
-const BAD: Color32 = Color32::from_rgb(0xef, 0x5b, 0x5b);
+pub const BG: Color32 = Color32::from_rgb(0x16, 0x16, 0x19);
+pub const CARD: Color32 = Color32::from_rgb(0x1f, 0x1f, 0x24);
+pub const LINE: Color32 = Color32::from_rgb(0x2c, 0x2c, 0x33);
+pub const FG: Color32 = Color32::from_rgb(0xe8, 0xe8, 0xec);
+pub const DIM: Color32 = Color32::from_rgb(0x8d, 0x8d, 0x98);
+pub const ACCENT: Color32 = Color32::from_rgb(0x5b, 0x8d, 0xef);
+pub const GOOD: Color32 = Color32::from_rgb(0x4a, 0xd6, 0x80);
+pub const WARN: Color32 = Color32::from_rgb(0xf5, 0xb0, 0x41);
+pub const BAD: Color32 = Color32::from_rgb(0xef, 0x5b, 0x5b);
 
 enum Msg {
     Checked(Box<net::Remote>),
@@ -35,19 +39,22 @@ enum Msg {
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
     Status,
-    Notes,
+    DevNotes,
+    Log,
     Changes,
 }
 
-struct App {
+pub struct App {
     state: install::State,
     remote: Option<net::Remote>,
     checking: bool,
     busy: Option<(f32, String)>,
-    message: Option<(Color32, String)>,
+    pub message: Option<(Color32, String)>,
     confirm_close: bool,
     tab: Tab,
     notes_md: String,
+    pub notes: changes::Notes,
+    pub nui: NotesUi,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
 }
@@ -76,6 +83,8 @@ impl App {
             confirm_close: false,
             tab: Tab::Status,
             notes_md: notes::BUNDLED.to_owned(),
+            notes: changes::Notes::load(),
+            nui: NotesUi::default(),
             tx,
             rx,
         };
@@ -84,11 +93,12 @@ impl App {
             None => app.check(&cc.egui_ctx),
         }
         if std::env::args().any(|a| a == "--notes") {
-            app.tab = Tab::Notes;
+            app.tab = Tab::DevNotes;
         }
         #[cfg(debug_assertions)]
         match std::env::var("EFFECTCRAFT_UPDATER_TAB").as_deref() {
-            Ok("notes") => app.tab = Tab::Notes,
+            Ok("notes") => app.tab = Tab::DevNotes,
+            Ok("log") => app.tab = Tab::Log,
             Ok("changes") => app.tab = Tab::Changes,
             _ => {}
         }
@@ -216,7 +226,8 @@ impl eframe::App for App {
             });
             ui.add_space(10.0);
             rtl(ui, |ui| {
-                for (t, label) in [(Tab::Status, "الحالة"), (Tab::Notes, "ملاحظات التطوير"), (Tab::Changes, "تعديلاتي")] {
+                for (t, label) in [(Tab::Status, "الحالة"), (Tab::DevNotes, "ملاحظات التطوير"), (Tab::Log, "سجل التحديثات"), (Tab::Changes, "تعديلاتي")]
+                {
                     let on = self.tab == t;
                     let b = egui::Button::new(styled(label, 15.0, if on { FG } else { DIM }, false))
                         .fill(if on { CARD } else { Color32::TRANSPARENT })
@@ -232,7 +243,8 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::symmetric(18, 6))).show(root, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.tab {
                 Tab::Status => self.status_tab(ui, ctx),
-                Tab::Notes => notes_tab(ui, &self.notes_md),
+                Tab::DevNotes => self.dev_notes_tab(ui, ctx),
+                Tab::Log => log_tab(ui, &self.notes_md),
                 Tab::Changes => self.changes_tab(ui),
             });
         });
@@ -381,7 +393,7 @@ impl App {
     }
 }
 
-fn notes_tab(ui: &mut egui::Ui, md: &str) {
+fn log_tab(ui: &mut egui::Ui, md: &str) {
     for line in notes::parse(md) {
         match line {
             notes::Line::Version(v) => {
@@ -415,12 +427,12 @@ fn notes_tab(ui: &mut egui::Ui, md: &str) {
 }
 
 /// A right-to-left row as tall as its contents (like `ui.horizontal`, mirrored).
-fn rtl<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+pub fn rtl<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
     let h = ui.spacing().interact_size.y;
     ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), h), Layout::right_to_left(Align::Center), add)
 }
 
-fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+pub fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0, LINE)).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         add(ui);
