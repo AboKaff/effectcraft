@@ -126,6 +126,13 @@ pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
+/// `c` moved toward black or white (whichever `against` contrasts with more) just far enough to
+/// reach `ratio` against `against`.
+fn toward_contrast(c: Color32, against: Color32, ratio: f32) -> Color32 {
+    let target = if relative_luminance(against) > 0.18 { Color32::BLACK } else { Color32::WHITE };
+    (0..=20).map(|i| c.lerp_to_gamma(target, i as f32 / 20.0)).find(|x| contrast_ratio(*x, against) >= ratio).unwrap_or(target)
+}
+
 /// A vertical gradient fill (`top` → `bottom`) over `rect`.
 pub fn gradient_rect(painter: &egui::Painter, rect: egui::Rect, top: Color32, bottom: Color32) {
     let mut m = egui::Mesh::default();
@@ -296,7 +303,39 @@ impl Tokens {
             t.labels[i] = Color32::from_rgb(r, g, b);
         }
         t.gradients = p.appearance.use_gradients;
-        t
+        match p.accent_rgb() {
+            Some([r, g, b]) => t.with_accent(Color32::from_rgb(r, g, b)),
+            None => t,
+        }
+    }
+
+    /// The tokens with `c` as the accent colour (Settings ▸ Appearance ▸ Accent Color): buttons,
+    /// selection, focus, the time indicator, selected keyframes and highlighted values. Each use
+    /// keeps at least the contrast the theme's own accent has there: a colour too light for the
+    /// white text of primary buttons is darkened, and the value and timecode text is lightened or
+    /// darkened until it reads on the panels.
+    pub fn with_accent(mut self, c: Color32) -> Tokens {
+        let own = Tokens::for_kind(self.kind);
+        let fill = toward_contrast(c, Color32::WHITE, contrast_ratio(own.accent, Color32::WHITE).min(4.5));
+        // …and still stands out on the panels (a near-black accent on the dark themes is lifted).
+        let fill = if contrast_ratio(fill, self.panel_bg) < 3.0 { toward_contrast(fill, self.panel_bg, 3.0) } else { fill };
+        let text_ratio = contrast_ratio(own.hot_text, own.panel_bg).max(4.5);
+        let text = toward_contrast(c, self.panel_bg, text_ratio);
+        self.accent = fill;
+        self.focus = fill;
+        self.cti = fill;
+        self.accent_hover = fill.lerp_to_gamma(Color32::WHITE, 0.15);
+        self.hot_text = text;
+        self.timecode = text;
+        self.keyframe_selected = toward_contrast(c, self.tl_bg, 3.0);
+        // Tinted surfaces: the active effect header, and the selected row of the Light theme
+        // (the dark themes select rows in grey).
+        let tint = if self.kind.is_light() { 0.3 } else { 0.18 };
+        self.fx_header_active = self.fx_header.lerp_to_gamma(fill, tint);
+        if self.kind.is_light() {
+            self.row_selected = self.row.lerp_to_gamma(fill, tint);
+        }
+        self
     }
 
     /// Lighten (b > 0) or darken (b < 0) the interface greys, like After Effects' brightness
@@ -984,5 +1023,29 @@ mod tests {
         }
         // Leave the operating system's locale behind for whatever runs next.
         install_script_fallbacks(&mut fonts, "system");
+    }
+}
+
+#[cfg(test)]
+mod accent_tests {
+    use super::*;
+
+    /// Any accent keeps the primary buttons' white text and the highlighted values at least as
+    /// readable as the theme's own blue, in every theme: a pale yellow is darkened, a near-black
+    /// lightened, and the chosen colour still shows.
+    #[test]
+    fn a_chosen_accent_stays_readable_in_every_theme() {
+        let picks = [Color32::from_rgb(0xff, 0xf0, 0x60), Color32::from_rgb(0x10, 0x10, 0x18), Color32::from_rgb(0xe0, 0x30, 0x90)];
+        for kind in [ThemeKind::Dark, ThemeKind::Darker, ThemeKind::Light] {
+            let own = Tokens::for_kind(kind);
+            for c in picks {
+                let t = own.with_accent(c);
+                assert_ne!(t.accent, own.accent, "{kind:?} {c:?}: the accent changed");
+                assert!(contrast_ratio(t.accent, Color32::WHITE) >= contrast_ratio(own.accent, Color32::WHITE).min(4.5), "{kind:?} {c:?}: button text");
+                assert!(contrast_ratio(t.accent, t.panel_bg) >= 3.0, "{kind:?} {c:?}: buttons on the panels");
+                assert!(contrast_ratio(t.hot_text, t.panel_bg) >= 4.5, "{kind:?} {c:?}: value text");
+                assert!(contrast_ratio(t.keyframe_selected, t.tl_bg) >= 3.0, "{kind:?} {c:?}: selected keyframe");
+            }
+        }
     }
 }

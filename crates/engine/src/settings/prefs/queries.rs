@@ -10,6 +10,11 @@ impl Prefs {
         }
     }
 
+    /// The interface accent colour chosen in Settings ▸ Appearance, or `None` for the theme's own.
+    pub fn accent_rgb(&self) -> Option<[u8; 3]> {
+        parse_hex(&self.appearance.accent_color)
+    }
+
     /// sRGB colour of a label (Labels settings).
     pub fn label_rgb(&self, l: Label) -> [u8; 3] {
         label_index(l).and_then(|i| self.labels.get(i)).and_then(|p| parse_hex(&p.color)).unwrap_or(l.rgb())

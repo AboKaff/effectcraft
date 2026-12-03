@@ -104,6 +104,7 @@ fn page_ui(app: &mut EffectcraftApp, ui: &mut egui::Ui, page: &Page, cur: &Value
             // chosen on the cards).
             Item::Setting { key: "appearance.appearanceMode", .. } => appearance_ui(app, ui, cur, t, acts),
             Item::Setting { key: "appearance.lightTheme" | "appearance.darkTheme", .. } => {}
+            Item::Setting { key: "appearance.accentColor", label, .. } => accent_ui(app, ui, &get("appearance.accentColor"), t, label, label_w, acts),
             Item::Setting { key, label, kind, live } => {
                 let v = get(key);
                 let id = format!("settings.{key}");
@@ -372,10 +373,13 @@ pub(crate) fn disk_cache_limit_lines(max: u64, limit: u64, reserve: Option<u64>,
 
 /// A small EffectCraft window painted with theme `kind`'s tokens: the Tools bar, the Project
 /// panel, the Composition panel, the Preview and Properties column and the Timeline with its
-/// layer bars.
-fn theme_preview(ui: &mut egui::Ui, kind: ThemeKind, width: f32) {
+/// layer bars, in the chosen accent colour (`accent`, Settings ▸ Appearance ▸ Accent Color).
+fn theme_preview(ui: &mut egui::Ui, kind: ThemeKind, accent: Option<[u8; 3]>, width: f32) {
     use egui::{Rect, pos2};
-    let p = Tokens::for_kind(kind);
+    let p = match accent {
+        Some([r, g, b]) => Tokens::for_kind(kind).with_accent(Color32::from_rgb(r, g, b)),
+        None => Tokens::for_kind(kind),
+    };
     let (rect, _) = ui.allocate_exact_size(vec2(width, 118.0), egui::Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 3.0, p.app_bg);
@@ -487,7 +491,7 @@ fn theme_card(app: &mut EffectcraftApp, ui: &mut egui::Ui, t: &Tokens, fam: Them
             });
             ui.add_space(4.0);
             let kind = ThemeKind::from_name(cur).unwrap_or(if key.ends_with("lightTheme") { ThemeKind::Light } else { ThemeKind::Dark });
-            theme_preview(ui, kind, ui.available_width());
+            theme_preview(ui, kind, app.session.prefs.accent_rgb(), ui.available_width());
             ui.add_space(4.0);
             for (label, value) in options {
                 let row = egui::Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 24.0));
@@ -570,6 +574,38 @@ fn appearance_ui(app: &mut EffectcraftApp, ui: &mut egui::Ui, cur: &Value, t: &T
         );
     });
     ui.add_space(6.0);
+}
+
+/// Settings ▸ Appearance ▸ Accent Color: a colour button with its hex value, and Default (the
+/// theme's own blue, an empty setting). Automation ids `settings.appearance.accentColor` and
+/// `settings.appearance.accentColor.default`.
+fn accent_ui(app: &mut EffectcraftApp, ui: &mut egui::Ui, v: &Value, t: &Tokens, label: &str, label_w: f32, acts: &mut Vec<Act>) {
+    let key = "appearance.accentColor";
+    let own = crate::panels::viewer::hex_rgb(v.as_str().unwrap_or(""));
+    // With no colour of its own the button shows the theme's accent.
+    let shown = own.unwrap_or_else(|| {
+        let c = Tokens::for_kind(t.kind).accent;
+        [c.r(), c.g(), c.b()]
+    });
+    ui.horizontal(|ui| {
+        ui.add_sized(vec2(label_w, 18.0), egui::Label::new(format!("{}:", tr(label))).truncate());
+        let mut f = shown.map(|v| v as f32 / 255.0);
+        let r = crate::widgets::srgb_color_button(ui, &mut f);
+        let rgb = if r.changed() { srgb_bytes(f) } else { shown };
+        let value = if own.is_some() || rgb != shown { hex(rgb) } else { tr("Default").to_string() };
+        ui.label(RichText::new(&value).monospace().color(t.text_dim));
+        a11y::name_value(&r, tr(label), &value);
+        reg(app, &format!("settings.{key}"), &r, label);
+        if rgb != shown {
+            acts.push(Act::Set(key.into(), json!(hex(rgb))));
+        }
+        let d = ui.add_enabled(own.is_some(), egui::Button::new(tr("Default")).small());
+        a11y::name(&d, &format!("{}: {}", tr("Default"), tr(label)));
+        reg(app, &format!("settings.{key}.default"), &d, "Default");
+        if d.clicked() {
+            acts.push(Act::Set(key.into(), json!("")));
+        }
+    });
 }
 
 /// Bytes as "12.3 MB".
