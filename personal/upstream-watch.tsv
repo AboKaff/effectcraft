@@ -1,0 +1,8 @@
+# علامات «أضافه المطوّرون رسمياً»: لكل تعديل من تعديلاتي، أنماط إن ظهرت في النسخة الرسمية
+# فقد أضاف المطوّرون شيئاً يشبهه. يفحصها البناء على GitHub في كل نسخة رسمية جديدة (قبل
+# تطبيق تعديلاتي)، ويعرض المحدّث تنبيهاً، فأكتب لـ Claude: «حدّثت البرنامج» ليقارن معي.
+#
+# الأعمدة مفصولة بـ Tab: اسم التعديل، النمط (git grep -E، الحالة غير مهمة)، المسارات.
+# النمط يجب ألّا يطابق شيئاً في النسخة الرسمية الحالية (وإلا ظهر التنبيه دائماً).
+لون الأزرار (Accent Color)	accent_?colou?r\b|"(accent|highlight|theme|interface|ui) colou?r"	crates/engine/src/settings crates/ui-egui/src/panels/settings.rs crates/ui-egui/src/app/prefs.rs
+لوحة Ease Lab (Overshoot و Bounce)	overshoot|bounce|elastic	extensions/scriptui-panels

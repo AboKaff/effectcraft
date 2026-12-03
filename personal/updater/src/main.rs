@@ -308,6 +308,23 @@ impl App {
             }
         });
 
+        // The developers may have added one of Abdullah's changes themselves.
+        let overlap = r.build.as_ref().and_then(|b| b.info.as_ref()).map(|i| i.overlap.clone()).unwrap_or_default();
+        if !overlap.is_empty() {
+            ui.add_space(10.0);
+            card(ui, |ui| {
+                rtl(ui, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 5.0, WARN);
+                    ui.label(styled("قد يكون المطوّرون أضافوا رسمياً ما يشبه تعديلك", 16.0, FG, false));
+                });
+                for o in &overlap {
+                    bullet(ui, o);
+                }
+                rtl_label(ui, "اكتب لـ Claude: «حدّثت البرنامج» ليقارن معك ويقرّر: نُبقي تعديلك أم نعتمد الرسمي.", DIM);
+            });
+        }
+
         if let Some((f, s)) = &self.busy {
             ui.add_space(10.0);
             ui.add(egui::ProgressBar::new(*f).fill(ACCENT).desired_height(8.0));
@@ -389,6 +406,13 @@ impl App {
         for c in &info.personal {
             let c = c.trim_start_matches("personal:").trim();
             bullet(ui, c);
+        }
+        if !info.overlap.is_empty() {
+            ui.add_space(10.0);
+            rtl_label(ui, "قد تكون النسخة الرسمية أضافت ما يشبه:", WARN);
+            for o in &info.overlap {
+                bullet(ui, o);
+            }
         }
     }
 }
@@ -571,6 +595,7 @@ fn demo() -> net::Remote {
                 release: "v0.27.0-abdullah.1a2b3c4".into(),
                 commit: String::new(),
                 personal: vec!["personal: add PERSONAL.md and the Ease Lab panel".into(), "personal: updater and daily build".into()],
+                overlap: vec!["لون الأزرار (Accent Color)".into()],
             }),
             notes: None,
         }),

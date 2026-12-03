@@ -19,6 +19,9 @@ pub struct BuildInfo {
     pub commit: String,
     #[serde(default)]
     pub personal: Vec<String>,
+    /// Personal changes the official release may now have on its own (personal/upstream-watch.tsv).
+    #[serde(default)]
+    pub overlap: Vec<String>,
 }
 
 #[derive(Clone, Debug)]

@@ -3,7 +3,9 @@
 # Every day, on a manual run, and whenever the `abdullah` branch changes:
 #   1. finds the newest official EffectCraft release tag (vX.Y.Z) in storytold/effectcraft;
 #   2. replays the personal commits of `abdullah` (those not in upstream main) on top of it;
-#   3. builds EffectCraft and the updater for Windows and publishes a release on this fork
+#   3. checks personal/upstream-watch.tsv: which personal changes the official release may now
+#      have on its own (listed in build.json as `overlap`, shown by the updater);
+#   4. builds EffectCraft and the updater for Windows and publishes a release on this fork
 #      named <tag>-abdullah.<sha>, with a zip, SHA256SUMS.txt and build.json. The release's
 #      tag points at the `abdullah` commit; the build tree itself is not pushed.
 # A conflict while replaying stops the run (the updater then says Claude is needed).
@@ -88,6 +90,8 @@ jobs:
           git config user.name "personal-build"
           git config user.email "personal-build@users.noreply.github.com"
           PERSONAL=$(git rev-list --reverse --no-merges upstream/main..HEAD)
+          # Before the personal changes are applied: did the developers add one of them?
+          personal/upstream-watch.sh "$TAG" > overlap.txt || : > overlap.txt
           git checkout --quiet -b build "$TAG"
           : > commits.txt
           for c in $PERSONAL; do
@@ -111,7 +115,8 @@ jobs:
           import json, sys
           tag, release, sha = sys.argv[1:4]
           changes = [l.strip() for l in open("commits.txt", encoding="utf-8") if l.strip()]
-          json.dump({"upstream": tag, "release": release, "commit": sha, "personal": changes},
+          overlap = [l.strip() for l in open("overlap.txt", encoding="utf-8") if l.strip()]
+          json.dump({"upstream": tag, "release": release, "commit": sha, "personal": changes, "overlap": overlap},
                     open("build.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
           EOF
           # The build tree travels as patches: GITHUB_TOKEN may not push refs whose workflow
@@ -122,7 +127,14 @@ jobs:
             echo "### Building $RELEASE"
             echo "Official $TAG + personal changes:"
             sed 's/^/- /' commits.txt
+            if [ -s overlap.txt ]; then
+              echo
+              echo "### The official $TAG may already have:"
+              sed 's/^/- /' overlap.txt
+              echo "Tell Claude: «حدّثت البرنامج»"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ -s overlap.txt ]; then echo "::warning::The official $TAG may already have: $(paste -sd ';' overlap.txt)"; fi
 
       - uses: actions/upload-artifact@v4
         if: steps.plan.outputs.skip == 'false'
@@ -212,6 +224,7 @@ jobs:
           {
             echo "EffectCraft **$TAG** (official) + Abdullah's changes:"
             python3 -c "import json;[print('- '+c) for c in json.load(open('dist/build.json',encoding='utf-8'))['personal']]"
+            python3 -c "import json;o=json.load(open('dist/build.json',encoding='utf-8')).get('overlap',[]);o and print('\n**قد تكون النسخة الرسمية أضافت:**\n'+'\n'.join('- '+x for x in o))"
             echo
             echo "Install or update with **effectcraft-updater.exe**."
           } > notes.md
