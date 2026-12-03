@@ -4,7 +4,8 @@
 #   1. finds the newest official EffectCraft release tag (vX.Y.Z) in storytold/effectcraft;
 #   2. replays the personal commits of `abdullah` (those not in upstream main) on top of it;
 #   3. builds EffectCraft and the updater for Windows and publishes a release on this fork
-#      named <tag>-abdullah.<sha>, with a zip, SHA256SUMS.txt and build.json.
+#      named <tag>-abdullah.<sha>, with a zip, SHA256SUMS.txt and build.json. The release's
+#      tag points at the `abdullah` commit; the build tree itself is not pushed.
 # A conflict while replaying stops the run (the updater then says Claude is needed).
 # Nothing here pushes to `main` or `abdullah`, and nothing is force-pushed.
 
@@ -42,6 +43,7 @@ jobs:
       release: ${{ steps.plan.outputs.release }}
       tag: ${{ steps.plan.outputs.tag }}
       skip: ${{ steps.plan.outputs.skip }}
+      personal: ${{ steps.replay.outputs.personal }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -76,6 +78,7 @@ jobs:
           fi
 
       - name: Replay personal commits on the official release
+        id: replay
         if: steps.plan.outputs.skip == 'false'
         env:
           TAG: ${{ steps.plan.outputs.tag }}
@@ -111,11 +114,10 @@ jobs:
           json.dump({"upstream": tag, "release": release, "commit": sha, "personal": changes},
                     open("build.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
           EOF
-          # A forced rebuild of an existing release reuses its tag (same inputs, same tree).
-          if ! git ls-remote --exit-code --tags origin "refs/tags/$RELEASE" >/dev/null; then
-            git tag "$RELEASE"
-            git push --quiet origin "refs/tags/$RELEASE"
-          fi
+          # The build tree travels as patches: GITHUB_TOKEN may not push refs whose workflow
+          # files differ from this branch's, so nothing is pushed from here.
+          git format-patch --quiet -o patches "$TAG"..build
+          echo "personal=$(git rev-parse origin/abdullah 2>/dev/null || git rev-parse abdullah)" >> "$GITHUB_OUTPUT"
           {
             echo "### Building $RELEASE"
             echo "Official $TAG + personal changes:"
@@ -126,7 +128,9 @@ jobs:
         if: steps.plan.outputs.skip == 'false'
         with:
           name: build-info
-          path: build.json
+          path: |
+            build.json
+            patches/
 
   windows:
     needs: prepare
@@ -140,7 +144,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: refs/tags/${{ needs.prepare.outputs.release }}
+          repository: storytold/effectcraft
+          ref: refs/tags/${{ needs.prepare.outputs.tag }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-info
+          path: info
+
+      - name: Apply personal changes
+        shell: bash
+        run: |
+          git config user.name "personal-build"
+          git config user.email "personal-build@users.noreply.github.com"
+          shopt -s nullglob
+          p=(info/patches/*.patch)
+          if [ ${#p[@]} -gt 0 ]; then git am --quiet "${p[@]}"; fi
+          cp info/build.json build.json
+          git log --oneline -5
 
       - name: Rust toolchain
         shell: bash
@@ -163,10 +185,6 @@ jobs:
         shell: bash
         run: cargo build --release --locked --manifest-path personal/updater/Cargo.toml
 
-      - uses: actions/download-artifact@v4
-        with:
-          name: build-info
-
       - name: Package
         shell: bash
         run: |
@@ -188,6 +206,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          PERSONAL_SHA: ${{ needs.prepare.outputs.personal }}
         run: |
           set -euo pipefail
           {
@@ -197,6 +216,6 @@ jobs:
             echo "Install or update with **effectcraft-updater.exe**."
           } > notes.md
           gh release delete "$RELEASE" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
-          gh release create "$RELEASE" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+          gh release create "$RELEASE" --repo "$GITHUB_REPOSITORY" --target "$PERSONAL_SHA" --latest \
             --title "EffectCraft $TAG (Abdullah)" --notes-file notes.md \
             dist/effectcraft-abdullah-windows-x86_64.zip dist/effectcraft-updater.exe dist/SHA256SUMS.txt dist/build.json dist/NOTES.md
