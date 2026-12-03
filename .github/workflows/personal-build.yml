@@ -153,6 +153,8 @@ jobs:
       RELEASE: ${{ needs.prepare.outputs.release }}
       TAG: ${{ needs.prepare.outputs.tag }}
       CARGO_TERM_COLOR: never
+      # Commit subjects and notes hold non-ASCII text (▸, Arabic): Windows Python prints UTF-8.
+      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v4
         with:
