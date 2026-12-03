@@ -1,0 +1,202 @@
+# Personal build (Abdullah's fork only).
+#
+# Every day, on a manual run, and whenever the `abdullah` branch changes:
+#   1. finds the newest official EffectCraft release tag (vX.Y.Z) in storytold/effectcraft;
+#   2. replays the personal commits of `abdullah` (those not in upstream main) on top of it;
+#   3. builds EffectCraft and the updater for Windows and publishes a release on this fork
+#      named <tag>-abdullah.<sha>, with a zip, SHA256SUMS.txt and build.json.
+# A conflict while replaying stops the run (the updater then says Claude is needed).
+# Nothing here pushes to `main` or `abdullah`, and nothing is force-pushed.
+
+name: Personal build
+
+on:
+  schedule:
+    - cron: '17 1 * * *' # 05:17 in the UAE
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: 'Official tag to build on (empty: the newest vX.Y.Z)'
+        required: false
+        default: ''
+      force:
+        description: 'Build even if this release already exists'
+        type: boolean
+        default: false
+  push:
+    branches: [abdullah]
+    paths-ignore: ['PERSONAL.md']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: personal-build
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'AboKaff/effectcraft'
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      tag: ${{ steps.plan.outputs.tag }}
+      skip: ${{ steps.plan.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: abdullah
+          fetch-depth: 0
+
+      - name: Find the official release and plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.upstream_tag }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/storytold/effectcraft.git
+          git fetch --quiet --no-tags upstream main
+          git fetch --quiet upstream 'refs/tags/v*:refs/tags/v*'
+          if [ -n "${INPUT_TAG:-}" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          fi
+          git rev-parse --verify --quiet "refs/tags/$TAG^{commit}" >/dev/null || { echo "::error::Official tag $TAG not found"; exit 1; }
+          RELEASE="$TAG-abdullah.$(git rev-parse --short=7 HEAD)"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
+          if [ "${FORCE:-false}" != "true" ] && gh release view "$RELEASE" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "### Up to date: $RELEASE already exists" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Replay personal commits on the official release
+        if: steps.plan.outputs.skip == 'false'
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+          RELEASE: ${{ steps.plan.outputs.release }}
+        run: |
+          set -euo pipefail
+          git config user.name "personal-build"
+          git config user.email "personal-build@users.noreply.github.com"
+          PERSONAL=$(git rev-list --reverse --no-merges upstream/main..HEAD)
+          git checkout --quiet -b build "$TAG"
+          : > commits.txt
+          for c in $PERSONAL; do
+            subject=$(git log -1 --format=%s "$c")
+            if ! git cherry-pick -x "$c" >/dev/null 2>&1; then
+              files=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
+              git cherry-pick --abort || true
+              {
+                echo "### Conflict: Claude is needed"
+                echo "The personal change **$subject** does not apply on the official $TAG."
+                echo "Conflicting files: \`$files\`"
+                echo
+                echo "Tell Claude: «حدّثت البرنامج»"
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::Conflict applying '$subject' on $TAG ($files)"
+              exit 1
+            fi
+            echo "$subject" >> commits.txt
+          done
+          python3 - "$TAG" "$RELEASE" "$(git rev-parse HEAD)" <<'EOF'
+          import json, sys
+          tag, release, sha = sys.argv[1:4]
+          changes = [l.strip() for l in open("commits.txt", encoding="utf-8") if l.strip()]
+          json.dump({"upstream": tag, "release": release, "commit": sha, "personal": changes},
+                    open("build.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          EOF
+          # A forced rebuild of an existing release reuses its tag (same inputs, same tree).
+          if ! git ls-remote --exit-code --tags origin "refs/tags/$RELEASE" >/dev/null; then
+            git tag "$RELEASE"
+            git push --quiet origin "refs/tags/$RELEASE"
+          fi
+          {
+            echo "### Building $RELEASE"
+            echo "Official $TAG + personal changes:"
+            sed 's/^/- /' commits.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.skip == 'false'
+        with:
+          name: build-info
+          path: build.json
+
+  windows:
+    needs: prepare
+    if: needs.prepare.outputs.skip == 'false'
+    runs-on: windows-latest
+    timeout-minutes: 300
+    env:
+      RELEASE: ${{ needs.prepare.outputs.release }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.prepare.outputs.release }}
+
+      - name: Rust toolchain
+        shell: bash
+        run: rustup toolchain install stable --profile minimal && rustup default stable && rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            personal/updater -> target
+          shared-key: personal-windows
+
+      - name: Build EffectCraft
+        shell: bash
+        run: |
+          export EFFECTCRAFT_BUILD_SHA=$(git rev-parse --short=12 HEAD)
+          cargo build --release --locked -p effectcraft -p effectcraft-cli
+
+      - name: Build the updater
+        shell: bash
+        run: cargo build --release --locked --manifest-path personal/updater/Cargo.toml
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-info
+
+      - name: Package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/pkg "dist/pkg/ScriptUI Panels"
+          cp target/release/effectcraft.exe target/release/effectcraft-cli.exe dist/pkg/
+          cp personal/updater/target/release/effectcraft-updater.exe dist/pkg/
+          cp NOTICE LICENSE-MIT LICENSE-APACHE build.json personal/NOTES.md dist/pkg/
+          cp personal/scriptui-panels/*.jsx "dist/pkg/ScriptUI Panels/" 2>/dev/null || true
+          cd dist/pkg
+          7z a -tzip -mx=7 ../effectcraft-abdullah-windows-x86_64.zip . >/dev/null
+          cd ..
+          cp pkg/effectcraft-updater.exe .
+          cp pkg/build.json pkg/NOTES.md .
+          sha256sum effectcraft-abdullah-windows-x86_64.zip effectcraft-updater.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          {
+            echo "EffectCraft **$TAG** (official) + Abdullah's changes:"
+            python3 -c "import json;[print('- '+c) for c in json.load(open('dist/build.json',encoding='utf-8'))['personal']]"
+            echo
+            echo "Install or update with **effectcraft-updater.exe**."
+          } > notes.md
+          gh release delete "$RELEASE" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
+          gh release create "$RELEASE" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "EffectCraft $TAG (Abdullah)" --notes-file notes.md \
+            dist/effectcraft-abdullah-windows-x86_64.zip dist/effectcraft-updater.exe dist/SHA256SUMS.txt dist/build.json dist/NOTES.md
