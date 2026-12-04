@@ -6,3 +6,4 @@
 # النمط يجب ألّا يطابق شيئاً في النسخة الرسمية الحالية (وإلا ظهر التنبيه دائماً).
 لون الأزرار (Accent Color)	accent_?colou?r\b|"(accent|highlight|theme|interface|ui) colou?r"	crates/engine/src/settings crates/ui-egui/src/panels/settings.rs crates/ui-egui/src/app/prefs.rs
 لوحة Ease Lab (Overshoot و Bounce)	overshoot|bounce|elastic	extensions/scriptui-panels
+لصق الصور (Ctrl+V)	PasteImage|paste_?image|pasted ?images?	crates/ui-egui/src crates/engine/src apps
