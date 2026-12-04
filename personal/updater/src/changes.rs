@@ -161,6 +161,11 @@ impl Notes {
         if open.is_empty() {
             l.push(String::new());
             l.push("لا توجد ملاحظات مفتوحة.".into());
+        } else {
+            // Every change to make comes with the speed question, before the work and after the build.
+            l.push(String::new());
+            l.push("## السرعة: قبل البناء وبعده".into());
+            l.push(SPEED_ASK.into());
         }
         if all {
             let done = self.done_sorted();
@@ -194,6 +199,10 @@ pub const NEW_CHAT_INTRO: &str = "مرحباً، أعمل على نسختي ال
 3. حافظ على نفس الشكل والفكرة، وأي إضافة يجب أن تبدو جزءاً أصلياً من البرنامج.
 4. إذا كان شيء غير واضح، اسألني مع خيارات جاهزة أختار منها قبل أن تبدأ.
 5. في النهاية حدّث جدول PERSONAL.md وأضف ما تغيّر إلى personal/NOTES.md، وادفع الفرع ليُبنى، وأخبرني ماذا تغيّر.";
+
+/// Added after the open notes: Abdullah decides on a change knowing its cost in speed, and
+/// sees it measured once it is built.
+pub const SPEED_ASK: &str = "أريد أن أعرف شيئين قبل البناء وبعده: هل هذا التغيير يؤثر في سرعة التحرير ويُثقل البرنامج؟ خمّن ذلك قبل البدء وأخبرني بالإيجابيات والسلبيات، ثم أنا أقول لك إن كنت تبدأ. وبعد البناء اختبر سرعة البرنامج قبل التعديل وبعده.";
 
 const MONTHS: [&str; 12] = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
 
@@ -259,6 +268,13 @@ mod tests {
         let all = n.copy_text(true, true);
         assert!(all.starts_with("مرحباً"), "intro first");
         assert!(all.contains("لا تعيد تنفيذها") && all.contains("غيّر لون الواجهة"), "{all}");
+    }
+
+    #[test]
+    fn copied_changes_ask_about_speed_and_an_empty_copy_does_not() {
+        assert!(sample().copy_text(false, false).contains(SPEED_ASK));
+        let none = Notes::default().copy_text(true, true);
+        assert!(!none.contains(SPEED_ASK), "{none}");
     }
 
     #[test]
