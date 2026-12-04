@@ -48,6 +48,7 @@ pub(crate) mod model3d;
 mod nav_more;
 pub mod paint;
 pub mod panels_cmds;
+pub mod paste_image;
 pub(crate) mod path_nulls;
 pub(crate) mod paths;
 mod project_items;
@@ -181,6 +182,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(crate::models::specs());
         v.extend(crate::library::specs());
         v.extend(edit::specs());
+        v.extend(paste_image::specs());
         v.extend(comp::specs());
         v.extend(layer::specs());
         v.extend(styles::specs());

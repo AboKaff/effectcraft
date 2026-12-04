@@ -198,6 +198,12 @@ fn page_ui(app: &mut EffectcraftApp, ui: &mut egui::Ui, page: &Page, cur: &Value
                                     if key == "disk.networkFootageLocations" {
                                         edit = edit.hint_text(tr(LOCATIONS_HINT));
                                     }
+                                    // Empty: the default folder, shown where the path goes.
+                                    if key == "import.pastedImagesFolder"
+                                        && let Some(d) = effectcraft_engine::commands::paste_image::default_folder()
+                                    {
+                                        edit = edit.hint_text(d.to_string_lossy());
+                                    }
                                     let r = ui.add(edit);
                                     value_text = s.clone();
                                     if r.changed() {

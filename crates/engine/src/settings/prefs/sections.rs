@@ -176,6 +176,10 @@ page!(Import {
     unlabeled_alpha: String = "ask".into(),
     /// Default drag import as: `footage`, `comp`, `compLayerSizes`.
     drag_import_as: String = "footage".into(),
+    /// Where images pasted with Edit ▸ Paste are saved while the project has no folder yet (a
+    /// saved project keeps them in `Pasted Images` next to its file). Empty:
+    /// `Documents/EffectCraft/Pasted Images`.
+    pasted_images_folder: String = String::new(),
 });
 
 page!(Export {

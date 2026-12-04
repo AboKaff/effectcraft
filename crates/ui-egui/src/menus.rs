@@ -17,6 +17,7 @@ mod commands;
 mod entries;
 mod frontend;
 mod invoke;
+mod paste_image;
 mod shortcuts;
 
 pub use bar::menu_bar;

@@ -128,7 +128,15 @@ fn clipboard_events(output: &FrameOutput) -> Vec<egui::Event> {
         .filter_map(|fired| match fired.command.id.as_str() {
             id if id == EditCommands::Copy.id() => Some(egui::Event::Copy),
             id if id == EditCommands::Cut.id() => Some(egui::Event::Cut),
-            id if id == EditCommands::Paste.id() => fired.pasted.as_ref()?.text.as_ref().map(|text| egui::Event::Paste(text.to_string())),
+            id if id == EditCommands::Paste.id() => {
+                let pasted = fired.pasted.as_ref()?;
+                match (&pasted.text, &pasted.image) {
+                    (Some(text), _) => Some(egui::Event::Paste(text.to_string())),
+                    // An image with no text: Edit ▸ Paste imports it.
+                    (None, Some(image)) => Some(egui::Event::PasteImage(image.clone())),
+                    (None, None) => None,
+                }
+            }
             _ => None,
         })
         .collect()

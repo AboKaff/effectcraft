@@ -177,6 +177,9 @@ Commands (CLI, MCP, control channel):
 - `import.unlabeledAlpha`: alpha of TGA / TIFF / movie footage (Ask opens Interpret Footage;
   Guess takes premultiplied for movies, straight for stills)
 - `import.dragImportAs`: layered files dropped on the window import as footage or a comp
+- `import.pastedImagesFolder`: where an image pasted with Edit ▸ Paste (`edit.pasteImage`) is
+  saved before the project is saved (default `Documents/EffectCraft/Pasted Images`); a saved
+  project keeps its pasted images in a `Pasted Images` folder next to its file
 - `export.defaultOutputFolder`: where relative Render Queue outputs go
 - `export.segmentSequences`, `export.segmentSequenceFiles`: sequences split into numbered
   folders of N files; `export.segmentMovies`, `export.segmentMovieMb`: movies split into

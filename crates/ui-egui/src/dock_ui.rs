@@ -900,7 +900,7 @@ fn window_bodies(window: &Floating<PanelKind>) -> usize {
 /// Whether a floating panel's own window hands `event` to the main window. Every other event is
 /// the window's own: typed text is its panels', and the pointer is at its coordinates.
 fn forwards(event: &egui::Event) -> bool {
-    matches!(event, egui::Event::Key { .. } | egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_))
+    matches!(event, egui::Event::Key { .. } | egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) | egui::Event::PasteImage(_))
 }
 
 /// Whether a handed-over *drop* named the Timeline. Only a drop with files counts, so a window

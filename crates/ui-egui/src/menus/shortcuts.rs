@@ -314,6 +314,8 @@ fn collect_key_events(ctx: &egui::Context, start: Option<egui::Modifiers>, clipb
                 }
                 egui::Event::Cut if clipboard => out.push((egui::Key::X, held(at), true, None)),
                 egui::Event::Paste(_) if clipboard => out.push((egui::Key::V, held(at), true, None)),
+                // An image on the clipboard (no text) pastes as Ctrl+V too: Edit ▸ Paste imports it.
+                egui::Event::PasteImage(_) if clipboard => out.push((egui::Key::V, held(at), true, None)),
                 _ => {}
             }
         }
@@ -372,6 +374,8 @@ fn handle_shortcuts_impl(app: &mut EffectcraftApp, ctx: &egui::Context, tab_only
     // The paste event's text: Edit ▸ Paste pastes SVG markup as a shape layer.
     let pasted =
         if clipboard { ctx.input(|i| i.events.iter().rev().find_map(|e| if let egui::Event::Paste(t) = e { Some(t.clone()) } else { None })) } else { None };
+    // The paste event's image: Edit ▸ Paste saves it next to the project and imports it.
+    let pasted_image = if clipboard { super::paste_image::pasted(ctx, &queued) } else { None };
     let mut events = collect_key_events(ctx, start, clipboard, project, &queued);
     events.retain(|(key, _, _, _)| (*key == egui::Key::Tab) == tab_only);
     if !tab_only && clipboard && app.dialog.is_none() {
@@ -460,10 +464,16 @@ fn handle_shortcuts_impl(app: &mut EffectcraftApp, ctx: &egui::Context, tab_only
             {
                 ctx.data_mut(|d| d.insert_temp(system_paste_id(), t.clone()));
             }
+            if id == "edit.paste"
+                && let Some(image) = &pasted_image
+            {
+                ctx.data_mut(|d| d.insert_temp(super::paste_image::image_id(), image.clone()));
+            }
             if let Err(e) = invoke(app, ctx, &id, params) {
                 app.ui.status = e;
             }
             ctx.data_mut(|d| d.remove_temp::<String>(system_paste_id()));
+            ctx.data_mut(|d| d.remove_temp::<std::sync::Arc<egui::ColorImage>>(super::paste_image::image_id()));
         }
     }
 }

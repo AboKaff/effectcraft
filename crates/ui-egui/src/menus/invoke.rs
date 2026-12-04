@@ -233,6 +233,17 @@ pub fn invoke(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, params: V
         }
         return r;
     }
+    // Edit ▸ Paste with an image on the system clipboard (a screenshot, a copied picture) saves
+    // it in the Pasted Images folder next to the project and imports it, a layer of the open
+    // composition when there is one. In any panel: the Project panel has no clipboard of its own.
+    if id == "edit.paste"
+        && no_params(&params)
+        && app.session.state.text_edit.is_none()
+        && let Some(image) = ctx.data_mut(|d| d.remove_temp::<std::sync::Arc<egui::ColorImage>>(super::paste_image::image_id()))
+    {
+        let png = super::paste_image::png_base64(&image)?;
+        return run_engine(app, ctx, "edit.pasteImage", json!({"png": png}));
+    }
     // The Project-panel focus redirects apply only while no text edit is open: creating a text
     // layer leaves focus on Project while the insertion point lives in the comp, so during an
     // edit these commands address the text context — redirected, Deselect All would clear a
