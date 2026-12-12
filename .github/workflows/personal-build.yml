@@ -208,6 +208,7 @@ jobs:
           cp personal/updater/target/release/effectcraft-updater.exe dist/pkg/
           cp NOTICE LICENSE-MIT LICENSE-APACHE build.json personal/NOTES.md dist/pkg/
           cp personal/scriptui-panels/*.jsx "dist/pkg/ScriptUI Panels/" 2>/dev/null || true
+          personal/make-shortcut-scripts.sh dist/pkg/Scripts
           cd dist/pkg
           7z a -tzip -mx=7 ../effectcraft-abdullah-windows-x86_64.zip . >/dev/null
           cd ..

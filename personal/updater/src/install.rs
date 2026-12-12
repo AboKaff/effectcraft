@@ -47,6 +47,28 @@ fn panels_dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("EffectCraft").join("Scripts").join("ScriptUI Panels"))
 }
 
+/// EffectCraft's Scripts folder: scripts there are in File ▸ Scripts and take keyboard shortcuts.
+fn scripts_dir() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("EffectCraft").join("Scripts"))
+}
+
+/// Copy the build's scripts (`Scripts/<folder>/*.jsx` in the install folder, such as Ease Lab's
+/// shortcut scripts) into EffectCraft's Scripts folder, replacing only files that differ. Runs
+/// after each install and when the updater starts, so a build unpacked by an older updater, which
+/// left them in the install folder, still gets them.
+pub fn sync_scripts() {
+    let (src, Some(dest)) = (install_dir().join("Scripts"), scripts_dir()) else { return };
+    let mut files = Vec::new();
+    collect(&src, &mut files);
+    for f in files {
+        let Ok(rel) = f.strip_prefix(&src) else { continue };
+        let to = dest.join(rel);
+        if fs::read(&f).ok() != fs::read(&to).ok() {
+            let _ = put(&f, &to);
+        }
+    }
+}
+
 /// Leftovers of the last update (`*.old`, renamed because they were running).
 pub fn clean_old() {
     if let Ok(rd) = fs::read_dir(install_dir()) {
@@ -119,6 +141,7 @@ pub fn unpack(zip_path: &Path) -> Result<(), String> {
         put(&f, &dest)?;
     }
     let _ = fs::remove_dir_all(&staging);
+    sync_scripts();
     Ok(())
 }
 
@@ -253,6 +276,8 @@ mod tests {
             std::io::Write::write_all(&mut w, b"new").unwrap();
             w.start_file("ScriptUI Panels/Ease Lab.jsx", o).unwrap();
             std::io::Write::write_all(&mut w, b"panel").unwrap();
+            w.start_file("Scripts/Ease Lab/Apply.jsx", o).unwrap();
+            std::io::Write::write_all(&mut w, b"apply").unwrap();
             w.finish().unwrap();
         }
         fs::create_dir_all(install_dir()).unwrap();
@@ -261,6 +286,8 @@ mod tests {
         assert_eq!(fs::read(app_path()).unwrap(), b"new");
         let panel = tmp.join("roaming/EffectCraft/Scripts/ScriptUI Panels/Ease Lab.jsx");
         assert_eq!(fs::read(panel).unwrap(), b"panel");
+        let script = tmp.join("roaming/EffectCraft/Scripts/Ease Lab/Apply.jsx");
+        assert_eq!(fs::read(script).unwrap(), b"apply", "scripts reach File ▸ Scripts");
         let _ = fs::remove_dir_all(&tmp);
     }
 }

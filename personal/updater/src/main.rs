@@ -552,6 +552,7 @@ fn arabic_font() -> Option<Vec<u8>> {
 
 fn main() -> eframe::Result {
     install::clean_old();
+    install::sync_scripts();
     let background = std::env::args().any(|a| a == "--background");
     let mut first = None;
     #[cfg(debug_assertions)]

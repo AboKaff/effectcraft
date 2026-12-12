@@ -12,6 +12,15 @@
 //   • Undo/redo of the curve, Mirror, Read (copy the curve of the selected keys), Auto-apply.
 //   • Tools: Overshoot and Bounce expressions with slider controls, Remove expressions,
 //     Linear spatial interpolation, Continuous (auto-Bezier) temporal, Hold.
+//   • Rig: Null Chain adds a null above the selected layer at its anchor, parents the layer to
+//     it and selects it, so the next press stacks another null on top (Layer ▸ Null 1 ▸ Null 2).
+//
+// Keyboard shortcuts: ScriptUI panels take none, so the build also installs this same file as
+// three scripts in Scripts\Ease Lab\ (Apply, Mirror, Null Chain), each starting with a line
+// `var __easeLabAction = "…";`. They run without the panel: Apply and Mirror use the curve, mode
+// and options the panel last saved; the panel shows the mirrored curve and their message when the
+// pointer next comes over it (no timer, so an idle panel costs nothing).
+// Edit ▸ Keyboard Shortcuts lists them (Ctrl+Alt+Shift+G / M / U by default).
 //
 // A curve is a cubic Bézier from (0,0) to (1,1) — the same as CSS cubic-bezier(x1, y1, x2, y2).
 // It becomes the out ease of a segment's first key and the in ease of its second key:
@@ -26,13 +35,15 @@
 (function easeLab(thisObj) {
   var TITLE = "Ease Lab";
   var SECTION = "Ease Lab";
-  var VERSION = "1.0.0";
+  var VERSION = "1.1.0";
   var MIN_INFLUENCE = 0.1;
   var MAX_SPEED = 100;
   var LINEAR = KeyframeInterpolationType.LINEAR;
   var BEZIER = KeyframeInterpolationType.BEZIER;
   var HOLD = KeyframeInterpolationType.HOLD;
   var G = typeof globalThis !== "undefined" ? globalThis : $.global;
+  // Set by the keyboard-shortcut scripts: "apply", "mirror" or "nullChain"; empty for the panel.
+  var ACTION = typeof G.__easeLabAction === "string" ? G.__easeLabAction : "";
 
   // ================================================================ curves
 
@@ -228,11 +239,15 @@
       var keys = p.selectedKeys;
       if (keys.length) out.push({ prop: p, keys: keys.slice().sort(function (a, b) { return a - b; }) });
     }
-    if (out.length || !layerKeysBox.value) return out;
+    if (out.length || !useLayerKeys()) return out;
     var layers = comp.selectedLayers, found = [];
     for (var l = 0; l < layers.length; l++) keyedIn(layers[l], found);
     for (var f = 0; f < found.length; f++) out.push({ prop: found[f], keys: allKeys(found[f]) });
     return out;
+  }
+
+  function useLayerKeys() {
+    return ACTION ? prefs.layerKeys !== false : layerKeysBox.value;
   }
 
   function layerOf(p) {
@@ -523,6 +538,104 @@
     return n ? "Hold after " + n + " key(s)" : "Select keyframes first";
   }
 
+  // ---------------------------------------------------------------- rig
+
+  // "Logo" → "Logo Null 1", "Logo Null 1" → "Logo Null 2": the next number not used in the comp.
+  function nextNullName(comp, name) {
+    var m = /^(.*) Null (\d+)$/.exec(name), base = m ? m[1] : name, k = m ? parseInt(m[2], 10) + 1 : 1;
+    var used = {};
+    for (var i = 1; i <= comp.numLayers; i++) used[comp.layer(i).name] = true;
+    while (used[base + " Null " + k]) k++;
+    return base + " Null " + k;
+  }
+  // A null above the selected layer, at its anchor (its position), in its place in the parent
+  // chain: the layer's old parent becomes the null's, the null the layer's (the layer stays
+  // where it is). The null is selected so the next run stacks another one above it. With several
+  // layers selected, one null parents them all, at the first one.
+  function nullChain() {
+    var comp = activeComp();
+    if (!comp) return "Open a composition first";
+    var layers = comp.selectedLayers;
+    if (!layers.length) return "Select a layer first";
+    // Layers whose parent is also selected keep it, so a selected chain stays a chain.
+    var picked = [], ids = [];
+    for (var a = 0; a < layers.length; a++) ids.push(layers[a].index);
+    for (var b = 0; b < layers.length; b++) {
+      var lp = layers[b].parent;
+      if (!lp || !contains(ids, lp.index)) picked.push(layers[b]);
+    }
+    var first = picked[0];
+    // The null takes the old parent when the layers share it; none otherwise.
+    var old = first.parent;
+    for (var i = 1; i < picked.length; i++) {
+      var pi = picked[i].parent;
+      if ((pi ? pi.index : 0) !== (old ? old.index : 0)) old = null;
+    }
+    var n;
+    app.beginUndoGroup("Ease Lab: Null Chain");
+    try {
+      n = comp.layers.addNull();
+      n.name = nextNullName(comp, first.name);
+      try { n.moveBefore(first); } catch (e0) {}
+      try {
+        n.inPoint = first.inPoint;
+        n.outPoint = first.outPoint;
+      } catch (e1) {}
+      try { if (first.threeDLayer) n.threeDLayer = true; } catch (e2) {}
+      // In the old parent's space the null sits where the layer's anchor is: its position.
+      n.setParentWithJump(old);
+      var pos = first.transform.position.value, np = n.transform.position, v = np.value;
+      if (pos && pos.length && v && v.length) {
+        for (var d = 0; d < v.length && d < pos.length; d++) v[d] = pos[d];
+        np.setValue(v);
+      }
+      for (var j = 0; j < picked.length; j++) picked[j].parent = n;
+      for (var k = 0; k < layers.length; k++) layers[k].selected = false;
+      n.selected = true;
+    } finally {
+      app.endUndoGroup();
+    }
+    var what = picked.length > 1 ? picked.length + " layers" : "“" + first.name + "”";
+    return "Added “" + n.name + "” as the parent of " + what;
+  }
+
+  // ================================================================ shortcuts (no panel)
+
+  function modeAt(i) {
+    return ["Smart", "In", "Out", "In-Out"][i >= 0 && i < 4 ? i : 0];
+  }
+  // The panel shows this the next time it looks (or when it opens).
+  function report(text) {
+    writeSetting("status", { text: text, at: new Date().getTime() });
+    return text;
+  }
+  function applyResult(r, what, mode) {
+    var skipped = r.roving ? "; skipped " + r.roving + " roving key(s)" : "";
+    if (r.keys) return "Eased " + r.keys + " key(s) with " + what + " (" + mode + ")" + skipped;
+    if (!activeComp()) return "Open a composition first";
+    return skipped ? "Nothing eased" + skipped : "Select keyframes (or a layer with keys)";
+  }
+  function runAction(action) {
+    var curve = fixCurve(prefs.curve) || bz(0.333, 0, 0.667, 1), mode = modeAt(prefs.mode);
+    if (action === "apply") return report(applyResult(applyCurve(curve, mode, "Ease Lab: Apply"), "the curve", mode));
+    if (action === "mirror") {
+      prefs.curve = mirrored(curve);
+      writeSetting("prefs", prefs);
+      if (!prefs.auto) return report("Mirrored: " + curveText(prefs.curve));
+      return report(applyResult(applyCurve(prefs.curve, mode, "Ease Lab: Apply"), "the mirrored curve", mode));
+    }
+    if (action === "nullChain") return report(nullChain());
+    return "Unknown Ease Lab action “" + action + "”";
+  }
+  if (ACTION) {
+    try {
+      runAction(ACTION);
+    } catch (e) {
+      report("Error: " + (e && e.message ? e.message : e));
+    }
+    return;
+  }
+
   // ================================================================ panel
 
   var ui = thisObj instanceof Panel ? thisObj : new Window("palette", TITLE, undefined, { resizeable: true });
@@ -551,10 +664,11 @@
   tabs.alignChildren = ["fill", "top"];
   var easeTab = tabs.add("tab", undefined, "Ease");
   var toolTab = tabs.add("tab", undefined, "Tools");
-  easeTab.orientation = toolTab.orientation = "column";
-  easeTab.alignChildren = toolTab.alignChildren = ["fill", "top"];
-  easeTab.spacing = toolTab.spacing = 6;
-  easeTab.margins = toolTab.margins = 6;
+  var rigTab = tabs.add("tab", undefined, "Rig");
+  easeTab.orientation = toolTab.orientation = rigTab.orientation = "column";
+  easeTab.alignChildren = toolTab.alignChildren = rigTab.alignChildren = ["fill", "top"];
+  easeTab.spacing = toolTab.spacing = rigTab.spacing = 6;
+  easeTab.margins = toolTab.margins = rigTab.margins = 6;
 
   // ---------------------------------------------------------------- graph editor
 
@@ -738,7 +852,7 @@
   var readBtn = row1.add("button", undefined, "Read", { name: "read" });
   undoBtn.helpTip = "Previous curve";
   redoBtn.helpTip = "Next curve";
-  mirrorBtn.helpTip = "Swap the in and out sides of the curve";
+  mirrorBtn.helpTip = "Swap the in and out sides of the curve (Ctrl+Alt+Shift+M)";
   readBtn.helpTip = "Copy the curve between the selected keyframes";
 
   var row2 = easeTab.add("group");
@@ -749,6 +863,7 @@
   var autoBox = row2.add("checkbox", undefined, "Auto", { name: "auto" });
   autoBox.helpTip = "Apply the curve when you let go of a handle";
   var applyBtn = row2.add("button", undefined, "Apply", { name: "apply" });
+  applyBtn.helpTip = "Apply the curve to the selected keyframes (Ctrl+Alt+Shift+G)";
   applyBtn.alignment = ["fill", "center"];
 
   var row3 = easeTab.add("group");
@@ -833,6 +948,7 @@
       g.drawString(p.name, g.newPen(g.PenType.SOLID_COLOR, this.hover ? TEXT : DIM, 1), Math.max(2, (w - tw) / 2), h - 14, font);
     };
     t.addEventListener("mouseover", function () {
+      try { syncFromShortcuts(); } catch (e) {}
       var p = presetAt(index);
       t.hover = true;
       hoverPreset = p;
@@ -919,6 +1035,18 @@
   var accentList = accentRow.add("dropdownlist", undefined, accentNames, { name: "accent" });
   var about = toolTab.add("statictext", undefined, TITLE + " " + VERSION + " · for EffectCraft");
   about.alignment = ["fill", "top"];
+
+  // ---------------------------------------------------------------- rig tab
+
+  var parentPanel = rigTab.add("panel", undefined, "Parenting");
+  parentPanel.alignChildren = ["fill", "top"];
+  parentPanel.margins = [8, 14, 8, 8];
+  toolButton(parentPanel, "Null Chain", "nullChain",
+    "Add a null above the selected layer as its parent, and select it: press again to stack another (Ctrl+Alt+Shift+U)", nullChain);
+  var rigHelp = rigTab.add("statictext", undefined, "Layer ▸ Null 1 ▸ Null 2 …  each press adds the next parent", { multiline: true });
+  rigHelp.alignment = ["fill", "top"];
+  var keysHelp = rigTab.add("statictext", undefined, "Shortcuts: Apply Ctrl+Alt+Shift+G · Mirror M · Null Chain U  (Edit ▸ Keyboard Shortcuts ▸ File ▸ Scripts)", { multiline: true });
+  keysHelp.alignment = ["fill", "top"];
 
   // ---------------------------------------------------------------- status
 
@@ -1042,6 +1170,41 @@
   ui.onResizing = ui.onResize = function () {
     try { this.layout.resize(); } catch (e) {}
   };
+  // The shortcut scripts run without the panel: pick up the curve Mirror saved and their status
+  // when the pointer comes over the panel and before its buttons act. No timer: an idle panel
+  // costs nothing.
+  var lastStatusAt = (readSetting("status", {}) || {}).at || 0;
+  function syncFromShortcuts() {
+    if (drag) return;
+    var st = readSetting("status", null);
+    if (!st || !(st.at > lastStatusAt)) return;
+    lastStatusAt = st.at;
+    var saved = fixCurve((readSetting("prefs", {}) || {}).curve);
+    if (saved && !sameCurve(saved, working)) {
+      selectedTile = -1;
+      commit(saved, false);
+    }
+    status(String(st.text || ""));
+  }
+  graph.addEventListener("mouseover", function () {
+    try { syncFromShortcuts(); } catch (e) {}
+  });
+  statusText.addEventListener("mouseover", function () {
+    try { syncFromShortcuts(); } catch (e) {}
+  });
+  // Every button and list first takes in what the shortcuts changed.
+  (function wrap(list) {
+    for (var i = 0; i < list.length; i++) {
+      (function (c, key) {
+        var fn = c[key];
+        if (typeof fn !== "function") return;
+        c[key] = function () {
+          try { syncFromShortcuts(); } catch (e) {}
+          return fn.apply(this, arguments);
+        };
+      })(list[i][0], list[i][1]);
+    }
+  })([[undoBtn, "onClick"], [redoBtn, "onClick"], [mirrorBtn, "onClick"], [readBtn, "onClick"], [applyBtn, "onClick"], [saveBtn, "onClick"]]);
   ui.onClose = function () {
     stopPreview();
   };
