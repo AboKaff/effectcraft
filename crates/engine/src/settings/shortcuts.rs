@@ -254,9 +254,14 @@ pub fn bindables(ui: &[UiCommand]) -> Vec<Bindable> {
     out
 }
 
+/// personal: default keys of Ease Lab's shortcut scripts (`personal/make-shortcut-scripts.sh`),
+/// changeable in Edit ▸ Keyboard Shortcuts like any other.
+const PERSONAL_SCRIPT_KEYS: [(&str, &str); 3] =
+    [("Ease Lab/Apply.jsx", "Cmd+Alt+Shift+G"), ("Ease Lab/Mirror.jsx", "Cmd+Alt+Shift+M"), ("Ease Lab/Null Chain.jsx", "Cmd+Alt+Shift+U")];
+
 /// The File ▸ Scripts entries of the scripts `names` (file names, as the menu lists them), with
-/// no default keys. A key is bound to the script's name, so it stays with that script when
-/// scripts are added to or removed from the folder.
+/// no default keys (except [`PERSONAL_SCRIPT_KEYS`]). A key is bound to the script's name, so it
+/// stays with that script when scripts are added to or removed from the folder.
 pub fn script_bindables(names: &[String]) -> Vec<Bindable> {
     names
         .iter()
@@ -269,7 +274,7 @@ pub fn script_bindables(names: &[String]) -> Vec<Bindable> {
                 label: n.clone(),
                 path: vec!["File".into(), "Scripts".into()],
                 scope: APP_SCOPE.into(),
-                defaults: vec![],
+                defaults: PERSONAL_SCRIPT_KEYS.iter().filter(|(s, _)| s == n).map(|(_, k)| (*k).to_string()).collect(),
             }
         })
         .collect()
