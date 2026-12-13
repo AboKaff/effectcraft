@@ -363,7 +363,14 @@ pub fn frontend(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, p: Valu
             Value::Null
         }
         "window.saveWorkspace" => {
-            let name = app.ui.workspace.clone();
+            // personal: `name` saves the layout into another workspace (Settings ▸ Workspaces ▸
+            // Update), which then becomes the current one.
+            let name = match p.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()) {
+                Some(n) if app.workspace_names().iter().any(|w| w == n) => n.to_string(),
+                Some(n) => return Err(format!("no workspace `{n}`")),
+                None => app.ui.workspace.clone(),
+            };
+            app.ui.workspace = name.clone();
             app.ui.saved_workspaces.insert(name.clone(), app.ui.dock.clone());
             app.store_saved_workspaces()?;
             json!({"workspace": name})
@@ -385,22 +392,25 @@ pub fn frontend(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, p: Valu
             json!({"workspace": name})
         }
         "window.editWorkspaces" => {
+            // personal: without a workspace, Edit Workspaces opens Settings ▸ Workspaces.
             let Some(name) = p.get("name").and_then(Value::as_str).map(str::to_string) else {
-                let cur = app.ui.workspace.clone();
-                crate::panels::dialogs::form(
-                    app,
-                    "Edit Workspaces",
-                    "window.editWorkspaces",
-                    json!({}),
-                    vec![
-                        crate::panels::dialogs::Field::text("name", "Workspace", &cur),
-                        crate::panels::dialogs::Field::text("rename", "Rename to", &cur),
-                        crate::panels::dialogs::Field::bool("delete", "Delete", false),
-                    ],
-                );
+                crate::panels::settings::open(app, "workspaces");
                 return Ok(Value::Null);
             };
             let builtin = crate::dock::WORKSPACES.contains(&name.as_str());
+            // personal: show or hide a built-in workspace in the header's workspace bar.
+            if let Some(show) = p.get("showInBar").and_then(Value::as_bool) {
+                if !builtin {
+                    return Err(format!("`{name}` is not a built-in workspace: saved workspaces are always in the bar"));
+                }
+                if show {
+                    app.ui.hidden_workspaces.remove(&name);
+                } else {
+                    app.ui.hidden_workspaces.insert(name.clone());
+                }
+                app.store_saved_workspaces()?;
+                return Ok(json!({"workspace": name, "showInBar": show}));
+            }
             if p.get("delete").and_then(Value::as_bool) == Some(true) {
                 if app.ui.saved_workspaces.remove(&name).is_none() && !builtin {
                     return Err(format!("no workspace `{name}`"));
@@ -415,6 +425,10 @@ pub fn frontend(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, p: Valu
             if let Some(new) = p.get("rename").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty() && *n != name) {
                 if builtin {
                     return Err(format!("`{name}` is a built-in workspace: save it as a new workspace instead"));
+                }
+                // personal: renaming onto another workspace's name would replace it.
+                if app.workspace_names().iter().any(|w| w == new) {
+                    return Err(format!("there is already a workspace named `{new}`"));
                 }
                 let dock = app.ui.saved_workspaces.remove(&name).ok_or_else(|| format!("no workspace `{name}`"))?;
                 app.ui.saved_workspaces.insert(new.to_string(), dock);

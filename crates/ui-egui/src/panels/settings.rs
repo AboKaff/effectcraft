@@ -76,6 +76,7 @@ fn page_ui(app: &mut EffectcraftApp, ui: &mut egui::Ui, page: &Page, cur: &Value
             Item::MemoryUse => memory_use_ui(app, ui, t),
             Item::Models(task) => models_ui(app, ui, t, acts, task),
             Item::PluginLibrary => library_ui(app, ui, t, acts),
+            Item::Workspaces => workspaces_ui(app, ui, t, acts),
             Item::AudioDevices { key } => {
                 let devices: Vec<String> = app.hooks.audio_devices.as_ref().map(|f| f()).unwrap_or_default();
                 let sel = get(key).as_str().unwrap_or("").to_string();
@@ -612,6 +613,130 @@ fn accent_ui(app: &mut EffectcraftApp, ui: &mut egui::Ui, v: &Value, t: &Tokens,
             acts.push(Act::Set(key.into(), json!("")));
         }
     });
+}
+
+/// personal: Settings ▸ Workspaces. Save the layout under a new name; rename, update (save the
+/// layout into it) or delete each saved workspace; show or hide each built-in one in the header's
+/// workspace bar. Every action is a `window.*` workspace command and applies at once (Cancel
+/// doesn't undo it, as with the Plug-in Library).
+fn workspaces_ui(app: &mut EffectcraftApp, ui: &mut egui::Ui, t: &Tokens, acts: &mut Vec<Act>) {
+    let all = app.workspace_names();
+    let saved = app.saved_workspace_names();
+    let taken = |name: &str| all.iter().any(|w| w.eq_ignore_ascii_case(name.trim()));
+    let current = app.ui.workspace.clone();
+
+    ui.label(RichText::new(tr("Save the current panel layout as a workspace of its own. Saved workspaces are always in the workspace bar.")).color(t.text_dim));
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let mut name = app.dialog_state.workspace_new_name.clone();
+        let r = ui.add(egui::TextEdit::singleline(&mut name).hint_text(tr("New workspace name")).desired_width(240.0));
+        a11y::text_input(&r, tr("New workspace name"), &name);
+        reg(app, "settings.workspaces.newName", &r, "New workspace name");
+        let trimmed = name.trim().to_string();
+        let ok = !trimmed.is_empty() && !taken(&trimmed);
+        let b = ui.add_enabled(ok, egui::Button::new(tr("Save Current Layout")));
+        reg(app, "settings.workspaces.saveNew", &b, "Save Current Layout");
+        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if ok && (b.clicked() || enter) {
+            acts.push(Act::Run("window.saveWorkspaceAs".into(), json!({"name": trimmed})));
+            name.clear();
+        }
+        app.dialog_state.workspace_new_name = name;
+        if !trimmed.is_empty() && taken(&trimmed) {
+            ui.label(RichText::new(tr("A workspace has this name")).color(t.danger));
+        }
+    });
+
+    ui.add_space(8.0);
+    ui.label(RichText::new(tr("My Workspaces")).font(Tokens::semibold(12.5)).color(t.tab_text_active));
+    ui.separator();
+    if saved.is_empty() {
+        ui.label(RichText::new(tr("None yet: arrange the panels, then save the layout above.")).color(t.text_dim));
+    }
+    for name in &saved {
+        ui.horizontal(|ui| {
+            let renaming = app.dialog_state.workspace_rename.as_ref().filter(|(w, _)| w == name).map(|(_, typed)| typed.clone());
+            if let Some(mut typed) = renaming {
+                let r = ui.add(egui::TextEdit::singleline(&mut typed).id(egui::Id::unique(("settings.workspaces.rename", name))).desired_width(200.0));
+                a11y::text_input(&r, &tr_args("Rename “{}” to", &[name]), &typed);
+                reg(app, &format!("settings.workspaces.{name}.renameTo"), &r, "Rename to");
+                let new = typed.trim().to_string();
+                let ok = !new.is_empty() && (new == *name || !taken(&new));
+                let done = ui.add_enabled(ok, egui::Button::new(tr("OK")));
+                reg(app, &format!("settings.workspaces.{name}.renameOk"), &done, "OK");
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let cancel = ui.button(tr("Cancel"));
+                reg(app, &format!("settings.workspaces.{name}.renameCancel"), &cancel, "Cancel");
+                if cancel.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    app.dialog_state.workspace_rename = None;
+                } else if ok && (done.clicked() || enter) {
+                    if new != *name {
+                        acts.push(Act::Run("window.editWorkspaces".into(), json!({"name": name, "rename": new})));
+                    }
+                    app.dialog_state.workspace_rename = None;
+                } else {
+                    app.dialog_state.workspace_rename = Some((name.clone(), typed));
+                    if !ok && !new.is_empty() {
+                        ui.label(RichText::new(tr("A workspace has this name")).color(t.danger));
+                    }
+                }
+                return;
+            }
+            let label = if *name == current { tr_args("{} (current)", &[name]) } else { name.clone() };
+            ui.add_sized(vec2(220.0, 20.0), egui::Label::new(RichText::new(label).font(Tokens::semibold(12.0))).truncate());
+            if app.dialog_state.workspace_delete.as_deref() == Some(name.as_str()) {
+                ui.label(RichText::new(tr_args("Delete “{}”?", &[name])).color(t.danger));
+                let yes = ui.button(tr("Delete"));
+                reg(app, &format!("settings.workspaces.{name}.deleteConfirm"), &yes, "Delete");
+                let no = ui.button(tr("Cancel"));
+                reg(app, &format!("settings.workspaces.{name}.deleteCancel"), &no, "Cancel");
+                if yes.clicked() {
+                    acts.push(Act::Run("window.editWorkspaces".into(), json!({"name": name, "delete": true})));
+                    app.dialog_state.workspace_delete = None;
+                } else if no.clicked() {
+                    app.dialog_state.workspace_delete = None;
+                }
+                return;
+            }
+            let rename = ui.button(tr("Rename"));
+            reg(app, &format!("settings.workspaces.{name}.rename"), &rename, "Rename");
+            if rename.clicked() {
+                app.dialog_state.workspace_rename = Some((name.clone(), name.clone()));
+                app.dialog_state.workspace_delete = None;
+                ui.memory_mut(|m| m.request_focus(egui::Id::unique(("settings.workspaces.rename", name))));
+            }
+            let update = ui.button(tr("Update"));
+            reg(app, &format!("settings.workspaces.{name}.update"), &update, "Update");
+            if update.clicked() {
+                acts.push(Act::Run("window.saveWorkspace".into(), json!({"name": name})));
+            }
+            update.on_hover_text(tr("Save the current panel layout into this workspace"));
+            let del = ui.button(tr("Delete"));
+            reg(app, &format!("settings.workspaces.{name}.delete"), &del, "Delete");
+            if del.clicked() {
+                app.dialog_state.workspace_delete = Some(name.clone());
+                app.dialog_state.workspace_rename = None;
+            }
+        });
+    }
+
+    ui.add_space(8.0);
+    ui.label(RichText::new(tr("Built-in Workspaces")).font(Tokens::semibold(12.5)).color(t.tab_text_active));
+    ui.separator();
+    ui.label(RichText::new(tr("Hidden ones stay in the » menu and Window ▸ Workspace.")).color(t.text_dim));
+    for name in crate::dock::WORKSPACES.iter().copied() {
+        ui.horizontal(|ui| {
+            let label = crate::i18n::command_label("window.workspace", name);
+            let mut show = !app.ui.hidden_workspaces.contains(name);
+            let before = show;
+            let r = crate::widgets::labelled_checkbox(ui, &mut show, tr_args("Show “{}” in the workspace bar", &[&label]));
+            a11y::check_box(&r, &tr_args("Show “{}” in the workspace bar", &[&label]), show, true);
+            reg(app, &format!("settings.workspaces.{name}.showInBar"), &r, "Show in the workspace bar");
+            if show != before {
+                acts.push(Act::Run("window.editWorkspaces".into(), json!({"name": name, "showInBar": show})));
+            }
+        });
+    }
 }
 
 /// Bytes as "12.3 MB".

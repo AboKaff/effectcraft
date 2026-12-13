@@ -724,6 +724,10 @@ pub struct UiState {
     /// Saved workspace layouts (Save Changes to this Workspace / Save as New Workspace).
     #[serde(default)]
     pub saved_workspaces: std::collections::BTreeMap<String, crate::dock::Workspace>,
+    /// personal: built-in workspaces the header's workspace bar leaves out (Settings ▸
+    /// Workspaces); they stay in the » menu and Window ▸ Workspace.
+    #[serde(default)]
+    pub hidden_workspaces: std::collections::BTreeSet<String>,
     /// The panel maximized to fill the dock area (`~`), if any.
     #[serde(default)]
     pub maximized: Option<PanelKind>,
@@ -864,6 +868,7 @@ impl Default for UiState {
             workspace: "Default".into(),
             dock: crate::dock::Workspace::new(crate::dock::workspace("Default")),
             saved_workspaces: Default::default(),
+            hidden_workspaces: Default::default(),
             dock_locked: false,
             maximized: None,
             locked_tabs: BTreeSet::new(),

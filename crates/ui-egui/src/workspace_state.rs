@@ -1,6 +1,6 @@
 //! Persistent workspace layouts, separate from document-bound and transient UI state.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use effectcraft_engine::config::ConfigStore;
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,9 @@ struct Snapshot {
     /// earlier format's own `locked` ([`WorkspaceStore::load`]).
     #[serde(default)]
     locked: bool,
+    /// personal: built-in workspaces hidden from the workspace bar (Settings ▸ Workspaces).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    hidden: BTreeSet<String>,
 }
 
 impl Snapshot {
@@ -44,6 +47,7 @@ impl Snapshot {
             maximized: ui.maximized,
             saved_workspaces: ui.saved_workspaces.clone(),
             locked: ui.dock_locked,
+            hidden: ui.hidden_workspaces.clone(),
         }
     }
 
@@ -54,6 +58,7 @@ impl Snapshot {
         ui.maximized = self.maximized;
         ui.saved_workspaces = self.saved_workspaces;
         ui.dock_locked = self.locked;
+        ui.hidden_workspaces = self.hidden;
         // Reserve restored viewer slots without restoring any project-specific composition
         // links. New Viewer allocates from this map, including after switching named layouts.
         for workspace in std::iter::once(&ui.dock).chain(ui.saved_workspaces.values()) {
@@ -72,6 +77,9 @@ impl Snapshot {
         let name_ok = |name: &str| !name.trim().is_empty() && name.len() <= 256;
         if !name_ok(&self.workspace) || self.saved_workspaces.len() > MAX_WORKSPACES || self.saved_workspaces.keys().any(|name| !name_ok(name)) {
             return Err("workspace names or count exceed supported limits".into());
+        }
+        if self.hidden.iter().any(|name| !crate::dock::WORKSPACES.contains(&name.as_str())) {
+            return Err("only built-in workspaces can be hidden from the workspace bar".into());
         }
         if !crate::dock::WORKSPACES.contains(&self.workspace.as_str()) && !self.saved_workspaces.contains_key(&self.workspace) {
             return Err("current workspace has no saved definition".into());
@@ -167,6 +175,7 @@ impl WorkspaceStore {
             || self.saved.maximized != ui.maximized
             || self.saved.saved_workspaces != ui.saved_workspaces
             || self.saved.locked != ui.dock_locked
+            || self.saved.hidden != ui.hidden_workspaces
     }
 
     pub(crate) fn save(&mut self, config: Option<&dyn ConfigStore>, ui: &UiState) -> Result<bool, String> {

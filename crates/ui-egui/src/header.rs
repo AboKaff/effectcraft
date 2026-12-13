@@ -384,26 +384,28 @@ fn workspace_menu(app: &mut EffectcraftApp, ui: &mut egui::Ui, p: &egui::Painter
     if mresp.clicked() {
         widgets::open_popup(ui, egui::Id::unique("ws-pop"));
     }
-    let names: Vec<String> = crate::dock::WORKSPACES.iter().map(|s| crate::i18n::command_label("window.workspace", s).to_string()).collect();
-    if let Some(i) = widgets::popup_menu(
-        ui,
-        egui::Id::unique("ws-pop"),
-        more.left_bottom() - vec2(140.0, 0.0),
-        &names,
-        crate::dock::WORKSPACES.iter().position(|w| *w == app.ui.workspace),
-    ) {
-        app.set_workspace(crate::dock::WORKSPACES[i]);
+    // personal: every workspace, the built-in ones (hidden from the bar or not) then the saved ones.
+    let all = app.workspace_names();
+    let names: Vec<String> = all.iter().map(|w| workspace_label(w).to_string()).collect();
+    if let Some(i) =
+        widgets::popup_menu(ui, egui::Id::unique("ws-pop"), more.left_bottom() - vec2(140.0, 0.0), &names, all.iter().position(|w| *w == app.ui.workspace))
+    {
+        app.set_workspace(&all[i]);
     }
     more.min.x - 6.0
 }
 
 /// Workspace tabs, right to left from `rx`, stopping 120 px right of `left`.
 /// After Effects 2026's order (right to left here): Default, Review, Learn, Small Screen, Standard.
+/// personal: the saved workspaces come first (nearest the » button), so they are always in the
+/// bar; then the built-in ones Settings ▸ Workspaces doesn't hide, as far as there is room.
 fn workspace_tabs(app: &mut EffectcraftApp, ui: &mut egui::Ui, p: &egui::Painter, mut rx: f32, left: f32, cy: f32) {
     let t = app.tokens;
-    let shown = ["Standard", "Small Screen", "Learn", "Review", "Default"];
-    for name in shown {
-        let g = p.layout_no_wrap(crate::i18n::command_label("window.workspace", name).to_string(), Tokens::ui(12.0), t.text);
+    let mut shown: Vec<String> = app.saved_workspace_names().into_iter().rev().collect();
+    shown.extend(["Standard", "Small Screen", "Learn", "Review", "Default"].into_iter().filter(|w| !app.ui.hidden_workspaces.contains(*w)).map(str::to_string));
+    for name in &shown {
+        let name = name.as_str();
+        let g = p.layout_no_wrap(workspace_label(name).to_string(), Tokens::ui(12.0), t.text);
         let w = g.size().x + 16.0;
         let r = Rect::from_min_max(pos2(rx - w, cy - 13.0), pos2(rx, cy + 13.0));
         if r.min.x < left + 120.0 {
@@ -946,6 +948,30 @@ mod tests {
         assert_ne!(crate::i18n::tr("Composition"), "Composition");
         assert_eq!(workspace_label("Composition"), "Composition");
         crate::i18n::set_current("en");
+    }
+
+    /// personal: saved workspaces are always in the workspace bar, ahead of the built-in ones; a
+    /// built-in one hidden in Settings ▸ Workspaces leaves the bar.
+    #[test]
+    fn saved_workspaces_stay_in_the_bar_and_hidden_built_ins_leave_it() {
+        let store = std::sync::Arc::new(effectcraft_engine::config::MemoryConfig::default());
+        let mut app = EffectcraftApp::new(effectcraft_engine::Session { config: Some(store), ..Default::default() });
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx, &app.tokens, crate::i18n::language(&app));
+        for name in ["Edit Long Layout Name", "Color Grading Layout", "Rig"] {
+            crate::menus::invoke(&mut app, &ctx, "window.saveWorkspaceAs", json!({"name": name})).unwrap();
+        }
+        crate::menus::invoke(&mut app, &ctx, "window.editWorkspaces", json!({"name": "Standard", "showInBar": false})).unwrap();
+        frame(&mut app, &ctx, 0.0, vec![]);
+        frame(&mut app, &ctx, 0.1, vec![]);
+        let shown = |app: &EffectcraftApp, name: &str| app.auto.elements.iter().any(|w| w.id == format!("header.workspace.{name}"));
+        for name in ["Edit Long Layout Name", "Color Grading Layout", "Rig"] {
+            assert!(shown(&app, name), "saved workspace {name} is in the bar");
+        }
+        assert!(!shown(&app, "Standard"), "a hidden built-in workspace leaves the bar");
+        crate::menus::invoke(&mut app, &ctx, "window.editWorkspaces", json!({"name": "Standard", "showInBar": true})).unwrap();
+        frame(&mut app, &ctx, 0.2, vec![]);
+        assert!(shown(&app, "Standard"), "and comes back");
     }
 
     #[test]

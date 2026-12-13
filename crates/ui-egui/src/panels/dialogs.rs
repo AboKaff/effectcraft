@@ -39,6 +39,12 @@ pub struct DialogState {
     pub settings_page: String,
     /// Settings ▸ Plug-in Library: the search field.
     pub library_query: String,
+    /// personal: Settings ▸ Workspaces: the name typed for Save as New Workspace.
+    pub workspace_new_name: String,
+    /// personal: Settings ▸ Workspaces: the workspace being renamed and the name typed so far.
+    pub workspace_rename: Option<(String, String)>,
+    /// personal: Settings ▸ Workspaces: the workspace whose Delete waits for a confirmation.
+    pub workspace_delete: Option<String>,
     /// Settings ▸ Plug-in Library: the package whose preview is open.
     pub library_preview: Option<String>,
     /// The preview's Before/After split (0 = all After, 1 = all Before).

@@ -323,6 +323,8 @@ pub fn page_id(name: &str) -> Option<&'static str> {
         "roto" | "rotobrush" | "models" => "roto",
         "face" | "facetracking" => "face",
         "library" | "pluginlibrary" | "plugins" | "plugin" => "library",
+        // personal: Settings ▸ Workspaces.
+        "workspaces" | "workspace" => "workspaces",
         _ => return None,
     };
     Some(id)

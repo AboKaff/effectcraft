@@ -59,6 +59,10 @@ pub enum Item {
     /// The Plug-in Library (`library.*`): the community catalog's packages, installed ones,
     /// install / update / remove.
     PluginLibrary,
+    /// personal: the workspaces (`window.saveWorkspaceAs`, `window.saveWorkspace`,
+    /// `window.editWorkspaces`): save the layout under a new name, rename, update or delete a
+    /// saved one, and choose which built-in ones the header's workspace bar shows.
+    Workspaces,
 }
 
 /// One page of the Settings dialog.
@@ -202,6 +206,8 @@ pub fn pages() -> Vec<Page> {
                 s("appearance.inWindowMenuBarMac", "Use In-Window Menu Bar on macOS", B, true),
             ],
         },
+        // personal: Settings ▸ Workspaces.
+        Page { id: "workspaces", title: "Workspaces", items: vec![Workspaces] },
         Page {
             id: "grids",
             title: "Grids & Guides",
@@ -449,6 +455,7 @@ pub fn pages_json() -> Value {
                     Item::MemoryUse => json!({"memoryUse": "help.systemInfo → caches.budget / caches.inUse (what EffectCraft's caches may use, and use now)"}),
                     Item::BrowserStorage => json!({"browserStorage": "storage.info / storage.persist / storage.clear (web app)"}),
                     Item::PluginLibrary => json!({"pluginLibrary": "library.list / library.refresh / library.install / library.update / library.uninstall"}),
+                    Item::Workspaces => json!({"workspaces": "window.saveWorkspaceAs / window.saveWorkspace {name} / window.editWorkspaces {name, rename | delete | showInBar}"}),
                     Item::Models(task) => {
                         let p = if *task == effectcraft_segment::Task::Face { "face" } else { "roto" };
                         json!({"models": format!("{p}.models / {p}.model.select / {p}.model.download / {p}.model.install / {p}.model.remove"), "key": format!("{p}.model")})
